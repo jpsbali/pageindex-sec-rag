@@ -1,0 +1,43 @@
+# Secrets
+.env
+
+# Python
+.venv
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.uv/
+uv.lock
+*.egg-info/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Data (runtime — never commit indexed documents or PDFs)
+data/trees/
+data/pdfs/
+data/registry/
+
+# Local test artifacts
+aapl_8k_tree.json
+*.json.local
+
+# Test PDFs (do not commit copyrighted documents)
+*.pdf
+!pageindex-service/examples/documents/*.pdf
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Claude Code
+.claude/

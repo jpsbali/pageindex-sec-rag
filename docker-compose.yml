@@ -1,0 +1,37 @@
+services:
+
+  pageindex:
+    build: ./pageindex-service
+    ports:
+      - "8000:8000"
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    volumes:
+      - data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  app:
+    build: ./app
+    ports:
+      - "8080:8080"
+    env_file: .env
+    environment:
+      PAGEINDEX_URL: http://pageindex:8000
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+    volumes:
+      - data:/data
+    depends_on:
+      pageindex:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  data:
+    driver: local
