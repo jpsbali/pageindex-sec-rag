@@ -80,11 +80,12 @@ It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG 
 ┌─────────────────────────────────────────────────────────┐
 │               App Service (FastAPI)                      │
 │                                                         │
-│   POST /ingest/sec   ← Fetch + index SEC filings        │
-│   POST /retrieve     ← Natural language query           │
-│   GET  /documents    ← List indexed documents           │
-│   GET  /documents/id ← Document metadata                │
-│   DELETE /documents/id ← Remove document                │
+│   POST /ingest/sec    ← Fetch + index SEC filings       │
+│   POST /ingest/pdf    ← Upload + index local PDF        │
+│   POST /retrieve      ← Natural language query          │
+│   GET  /documents     ← List indexed documents          │
+│   GET  /documents/id  ← Document metadata               │
+│   DELETE /documents/id ← Remove document               │
 └─────────────────────┬───────────────────────────────────┘
                       │  HTTP :8000
                       ▼
@@ -116,7 +117,7 @@ It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG 
 | 📄 **SEC EDGAR Integration** | Fetch 10-K and 10-Q filings directly via ticker symbol |
 | 🗂️ **Multi-Quarter Support** | Ingest and query filings across multiple quarters |
 | 🌲 **Hierarchical Tree Index** | Documents indexed as a structured table of contents |
-| 🤖 **LLM-Powered Reasoning** | GPT-4o (or any LiteLLM model) navigates the tree to find answers |
+| 🤖 **LLM-Powered Reasoning** | gpt-5.4-nano (or any LiteLLM model) navigates the tree to find answers |
 | 📍 **Source Attribution** | Every answer includes the exact pages it came from |
 | 🐳 **Dockerized** | Two containers, one command to start |
 | 📝 **Structured Logging** | Loguru-based logging throughout — easily trace every request |
@@ -128,18 +129,21 @@ It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG 
 ## 📁 Directory Structure
 
 ```
-pageindex-finance/
+pageindex-sec-rag/
 │
 ├── pageindex-service/              # 🤖 PageIndex microservice
 │   ├── server.py                   #    FastAPI wrapper: /index, /retrieve, /health
 │   ├── Dockerfile                  #    Container build
 │   ├── pyproject.toml              #    Python project metadata
 │   ├── requirements-srv.txt        #    Python dependencies
-│   └── pageindex/                  #    PageIndex OSS (cloned from GitHub)
-│       ├── page_index.py           #    Tree builder
-│       ├── retrieve.py             #    Retrieval tools
-│       ├── config.yaml             #    LLM model config
-│       └── utils.py                #    Utilities
+│   ├── LICENSE
+│   └── pageindex/                  #    Core PageIndex library
+│       ├── page_index.py           #    Tree builder algorithm
+│       ├── page_index_md.py        #    Markdown/text variant
+│       ├── retrieve.py             #    Retrieval logic
+│       ├── client.py               #    API client
+│       ├── config.yaml             #    LLM model config (gpt-5.4-nano)
+│       └── utils.py                #    LLM calls + rate limit handling
 │
 ├── app/                            # 🚀 Main application
 │   ├── Dockerfile                  #    Container build
@@ -149,7 +153,7 @@ pageindex-finance/
 │       ├── main.py                 #    FastAPI entrypoint (port 8080)
 │       ├── config.py               #    pydantic-settings + loguru config
 │       ├── routers/
-│       │   ├── ingest.py           #    POST /ingest/sec
+│       │   ├── ingest.py           #    POST /ingest/sec, POST /ingest/pdf
 │       │   └── retrieve.py         #    POST /retrieve, GET /documents, etc.
 │       ├── services/
 │       │   ├── pageindex_client.py #    httpx client for PageIndex Service
@@ -159,7 +163,7 @@ pageindex-finance/
 │           ├── ingest.py           #    Pydantic schemas (ingestion)
 │           └── retrieve.py         #    Pydantic schemas (retrieval)
 │
-├── data/                           # 💾 Shared Docker volume
+├── data/                           # 💾 Shared Docker volume (gitignored)
 │   ├── trees/                      #    PageIndex JSON trees
 │   ├── pdfs/                       #    Cached filing PDFs
 │   └── registry/                   #    Document metadata
@@ -168,9 +172,9 @@ pageindex-finance/
 ├── .env.example                    # 🔑 Environment template
 ├── .env                            # 🔑 Your keys (gitignored)
 ├── .gitignore
-├── .python-version
 ├── README.md                       # 📖 You are here
 ├── project.md                      # 📐 Architecture blueprint
+├── step-by-step.md                 # 🧪 Step-by-step testing guide
 └── self-host-pageindex.md          # 📘 PageIndex self-hosting guide
 ```
 
@@ -223,8 +227,8 @@ SEC_API_KEY=your-sec-api-key-here
 ### 1. Clone and setup
 
 ```bash
-git clone <repo-url>
-cd pageindex-finance
+git clone https://github.com/sourangshupal/pageindex-sec-rag.git
+cd pageindex-sec-rag
 cp .env.example .env
 # Edit .env with your API keys
 ```
@@ -319,7 +323,31 @@ curl -X POST http://localhost:8080/ingest/sec \
 }
 ```
 
-> ⏱️ **Note**: Indexing a 10-Q (~50 pages) takes 60-120 seconds. 10-K filings (~200 pages) take 3-5 minutes.
+> ⏱️ **Note**: Indexing a 10-Q (~50 pages) takes 2-4 minutes. 10-K filings (~100+ pages) take 5-10 minutes. Summary generation is sequential to stay within OpenAI TPM rate limits.
+
+---
+
+### `POST /ingest/pdf`
+
+Upload and index a local PDF file directly (no SEC API key needed).
+
+```bash
+curl -X POST http://localhost:8080/ingest/pdf \
+  -F 'file=@/path/to/your-document.pdf'
+```
+
+**Response** `200 OK`
+```json
+{
+  "doc_id": "01JVC4KXYZ...",
+  "filename": "your-document.pdf",
+  "nodes": 12,
+  "pages": 30,
+  "status": "indexed"
+}
+```
+
+> ⏱️ **Note**: Indexing time depends on page count and number of sections. Same rate limit rules apply as `/ingest/sec`.
 
 ---
 
@@ -570,7 +598,7 @@ docker compose exec app /bin/bash # Shell into app container
 
 <details>
 <summary><strong>How long does ingestion take?</strong></summary>
-A 10-Q (~50 pages) takes about 60-120 seconds. A 10-K (~200 pages) takes 3-5 minutes. The PageIndex tree building + LLM calls are the main factor.
+A 10-Q (~50 pages) takes 2-4 minutes. A 10-K (~100+ pages) takes 5-10 minutes. Summary generation is fully sequential (one node at a time) to stay within OpenAI TPM rate limits — this is intentional, not a bug.
 </details>
 
 <details>
@@ -604,6 +632,16 @@ docker compose up --build # Fresh start
 <details>
 <summary><strong>Can I query across multiple documents at once?</strong></summary>
 Currently, each query targets one document. To compare across quarters, query each separately and compare results. Multi-document retrieval is on the roadmap.
+</details>
+
+<details>
+<summary><strong>What form types work best?</strong></summary>
+Use <code>8-K</code> for the smallest filings (2-5 pages, fastest to index — good for testing). Use <code>10-Q</code> for quarterly reports (~50-80 pages). Use <code>10-K</code> for annual reports (100+ pages, slowest).
+</details>
+
+<details>
+<summary><strong>Can I upload my own PDFs without using the SEC API?</strong></summary>
+Yes. Use <code>POST /ingest/pdf</code> at <code>http://localhost:8080/docs</code> to upload any PDF directly. No SEC API key needed for manual uploads.
 </details>
 
 ---
