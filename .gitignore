@@ -24,9 +24,10 @@ data/registry/
 aapl_8k_tree.json
 *.json.local
 
-# Test PDFs (do not commit copyrighted documents)
+# PDFs and large example data (download separately)
 *.pdf
-!pageindex-service/examples/documents/*.pdf
+pageindex-service/examples/documents/results/
+pageindex-service/examples/workspace/
 
 # macOS
 .DS_Store
