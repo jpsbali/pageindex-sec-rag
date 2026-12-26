@@ -41,7 +41,7 @@
 
 ## 🤔 What is this?
 
-**SEC Financial RAG** is a retrieval-augmented generation system that lets you ask natural language questions about SEC financial documents (10-K annual reports, 10-Q quarterly reports, 8-K current reports) and get accurate, sourced answers — without any vector database or document chunking.
+**SEC Financial RAG** is a retrieval-augmented generation system that lets you ask natural language questions about SEC financial documents (10-K annual reports, 10-Q quarterly reports, 8-K current reports) and get accurate, sourced answers — without any vector database or document chunking. Use Doc https://s1.q4cdn.com/806093406/files/doc_financials/2025/ar/Nike-Inc-2025_10K.pdf 
 
 It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG framework that builds a hierarchical tree index from a PDF (like a table of contents, with an LLM-written summary per section) and uses LLM reasoning to navigate it, just like a human would scan a document.
 
