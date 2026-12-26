@@ -89,6 +89,18 @@ async def get_document(doc_id: str):
     return meta
 
 
+@router.get("/documents/{doc_id}/tree")
+async def get_document_tree(doc_id: str):
+    logger.debug(f"Get document tree: doc_id={doc_id}")
+    meta = registry.get(doc_id)
+    if not meta:
+        logger.warning(f"Document not found: {doc_id}")
+        raise HTTPException(status_code=404, detail="Document not found")
+    tree, pages = _load_document_data(doc_id)
+    logger.info(f"Served tree for doc_id={doc_id}: nodes={len(tree)}, pages={len(pages)}")
+    return {"doc_id": doc_id, "tree": tree, "pages": pages}
+
+
 @router.delete("/documents/{doc_id}")
 async def delete_document(doc_id: str):
     logger.info(f"Delete request: doc_id={doc_id}")
