@@ -4,13 +4,14 @@
     <strong>Vectorless RAG for SEC filings powered by PageIndex</strong>
   </p>
   <p align="center">
-    Query 10-K and 10-Q filings using natural language — <em>no vector database, no chunking</em>
+    Query 10-K, 10-Q and 8-K filings using natural language — <em>no vector database, no chunking</em>
   </p>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.12+-blue?logo=python&logoColor=white" alt="Python">
-  <img src="https://img.shields.io/badge/fastapi-0.136-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/fastapi-0.168-009688?logo=fastapi&logoColor=white" alt="FastAPI">
+  <img src="https://img.shields.io/badge/streamlit-1.69-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit">
   <img src="https://img.shields.io/badge/docker-29.4-2496ED?logo=docker&logoColor=white" alt="Docker">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
   <img src="https://img.shields.io/badge/status-stable-brightgreen" alt="Status">
@@ -23,28 +24,30 @@
 - [What is this?](#-what-is-this)
 - [How It Works](#-how-it-works)
 - [Architecture](#-architecture)
-- [Features](#-features)
+- [Student Walkthrough: Zero to First Answer](#-student-walkthrough-zero-to-first-answer)
+- [The Web UI (Streamlit)](#-the-web-ui-streamlit)
+- [API Reference](#-api-reference)
 - [Directory Structure](#-directory-structure)
 - [Prerequisites](#-prerequisites)
 - [Environment Variables](#-environment-variables)
-- [Quick Start](#-quick-start)
-- [API Reference](#-api-reference)
-- [Usage Examples](#-usage-examples)
+- [Usage Examples (cURL)](#-usage-examples-curl)
 - [Logging](#-logging)
 - [Commands Reference](#-commands-reference)
+- [Troubleshooting](#-troubleshooting)
 - [Tech Stack](#-tech-stack)
 - [FAQ](#-faq)
-- [Contributing](#-contributing)
 
 ---
 
 ## 🤔 What is this?
 
-**SEC Financial RAG** is a retrieval-augmented generation system that lets you ask natural language questions about SEC financial documents (10-K annual reports, 10-Q quarterly reports) and get accurate, sourced answers — without any vector database or document chunking.
+**SEC Financial RAG** is a retrieval-augmented generation system that lets you ask natural language questions about SEC financial documents (10-K annual reports, 10-Q quarterly reports, 8-K current reports) and get accurate, sourced answers — without any vector database or document chunking.
 
-It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG framework that builds a hierarchical tree index from PDFs and uses LLM reasoning to navigate it, just like a human would scan a table of contents.
+It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG framework that builds a hierarchical tree index from a PDF (like a table of contents, with an LLM-written summary per section) and uses LLM reasoning to navigate it, just like a human would scan a document.
 
-> 🎯 **Use case**: "What was Apple's revenue in Q2 2025?" → gets 2 recent 10-Q filings from SEC EDGAR → indexes them → retrieves the exact answer with page references.
+> 🎯 **Use case**: "What was Microsoft's revenue last quarter?" → fetches the latest 10-Q from SEC EDGAR → indexes it → the LLM scans the tree, reads the right pages, and answers with page references.
+
+Built as a **teaching tool**: every layer is small enough to read, and the included Streamlit UI lets you *see* the tree the LLM reasons over.
 
 ---
 
@@ -62,67 +65,338 @@ It uses **[PageIndex](https://pageindex.ai)** — an open-source vectorless RAG 
   └──────────┘     └──────────────┘     └────────────────┘
 ```
 
-1. **Ingest** — Fetch filings from SEC EDGAR via `sec-api`, convert HTML to PDF
-2. **Index** — PageIndex builds a hierarchical tree structure from the PDF (TOC, sections, pages)
-3. **Query** — Ask a question → LLM scans the tree → picks relevant pages → reads content → generates answer
-4. **Retrieve** — Get answers with source page references, no hallucinations from chunk boundaries
+1. **Ingest** — Fetch filings from SEC EDGAR via `sec-api` (or upload a PDF), convert HTML to PDF if needed.
+2. **Index** — PageIndex reads the PDF and builds a hierarchical tree: sections, page ranges, and a one-paragraph LLM summary per node.
+3. **Query** — Your question goes to the LLM twice: first it looks at the tree and *decides which pages to read*, then it reads those pages and writes the answer.
+4. **Retrieve** — Answer + exact source pages. No hallucinated chunk boundaries.
 
 ---
 
 ## 🏗️ Architecture
 
+Three containers, one command:
+
 ```
-┌─────────────────────────────────────────────────────────┐
-│                      Client / cURL                       │
-└─────────────────────┬───────────────────────────────────┘
-                      │  HTTP :8080
-                      ▼
+                        ┌──────────────────────────────┐
+                        │   Browser — Streamlit UI      │
+                        │   http://localhost:8501       │
+                        └──────────────┬───────────────┘
+                                       │ HTTP :8080
+                                       ▼
 ┌─────────────────────────────────────────────────────────┐
 │               App Service (FastAPI)                      │
 │                                                         │
-│   POST /ingest/sec    ← Fetch + index SEC filings       │
-│   POST /ingest/pdf    ← Upload + index local PDF        │
-│   POST /retrieve      ← Natural language query          │
-│   GET  /documents     ← List indexed documents          │
-│   GET  /documents/id  ← Document metadata               │
-│   DELETE /documents/id ← Remove document               │
-└─────────────────────┬───────────────────────────────────┘
-                      │  HTTP :8000
-                      ▼
+│   POST /ingest/sec        ← Fetch + index SEC filings   │
+│   POST /ingest/pdf        ← Upload + index local PDF    │
+│   POST /retrieve          ← Natural language query      │
+│   GET  /documents         ← List indexed documents      │
+│   GET  /documents/id      ← Document metadata           │
+│   GET  /documents/id/tree ← PageIndex tree + page text  │
+│   DELETE /documents/id    ← Remove document             │
+└─────────────────────────────┬───────────────────────────┘
+                              │ HTTP :8000
+                              ▼
 ┌─────────────────────────────────────────────────────────┐
 │            PageIndex Service (FastAPI)                   │
 │                                                         │
 │   POST /index      ← PDF → hierarchical tree            │
 │   POST /retrieve   ← tree + query → reasoned answer     │
 │   GET  /health     ← Liveness check                     │
-└─────────────────────┬───────────────────────────────────┘
-                      │
-                      ▼
+└─────────────────────────────┬───────────────────────────┘
+                              │
+                              ▼
 ┌─────────────────────────────────────────────────────────┐
 │              Shared Volume: /data                        │
 │                                                         │
-│   /data/trees/{id}.json    ← PageIndex trees            │
-│   /data/pdfs/{id}.pdf      ← Cached filing PDFs         │
+│   /data/trees/{id}.json       ← PageIndex trees         │
+│   /data/pdfs/{id}.pdf         ← Cached filing PDFs      │
 │   /data/registry/registry.json ← Document metadata      │
 └─────────────────────────────────────────────────────────┘
 ```
 
+The UI and cURL are just two different clients of the same App API — everything you can do in the UI, you can script.
+
 ---
 
-## ✨ Features
+## 🎓 Student Walkthrough: Zero to First Answer
 
-| Feature | Description |
-|---------|-------------|
-| 🔍 **Vectorless Retrieval** | No embeddings, no vector DB — reasoning-based retrieval over tree structures |
-| 📄 **SEC EDGAR Integration** | Fetch 10-K and 10-Q filings directly via ticker symbol |
-| 🗂️ **Multi-Quarter Support** | Ingest and query filings across multiple quarters |
-| 🌲 **Hierarchical Tree Index** | Documents indexed as a structured table of contents |
-| 🤖 **LLM-Powered Reasoning** | gpt-5.4-nano (or any LiteLLM model) navigates the tree to find answers |
-| 📍 **Source Attribution** | Every answer includes the exact pages it came from |
-| 🐳 **Dockerized** | Two containers, one command to start |
-| 📝 **Structured Logging** | Loguru-based logging throughout — easily trace every request |
-| 🔄 **Document Management** | List, inspect, and delete indexed documents via API |
-| 🛡️ **No Hallucinations** | Answers grounded in actual document content, not chunk approximations |
+> Goal: go from a fresh clone to a sourced answer in about 15 minutes of *your* time
+> (the pipeline itself needs 1–15 minutes per document — indexing is LLM-bound).
+
+### Step 0 — Prerequisites
+
+| Tool | Check |
+|------|-------|
+| Docker 24+ | `docker --version` |
+| Docker Compose v2+ | `docker compose version` |
+| OpenAI API key | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) |
+| SEC API key (free tier is fine) | [sec-api.io](https://sec-api.io) |
+
+### Step 1 — Configure
+
+```bash
+git clone https://github.com/sourangshupal/pageindex-sec-rag.git
+cd pageindex-sec-rag
+cp .env.example .env
+# Edit .env and paste your two keys:
+#   OPENAI_API_KEY=sk-...
+#   SEC_API_KEY=...
+```
+
+### Step 2 — Build and start
+
+```bash
+docker compose up --build -d
+docker compose ps          # all three services should be Up (healthy)
+```
+
+### Step 3 — Health check
+
+```bash
+curl http://localhost:8080/health     # → {"status":"ok"}
+curl http://localhost:8000/health     # → {"status":"ok"}
+curl http://localhost:8501/_stcore/health   # → 200 (blank body)
+```
+
+### Step 4 — Ingest your first filing (start with an 8-K — smallest and fastest)
+
+```bash
+curl -X POST http://localhost:8080/ingest/sec \
+  -H "Content-Type: application/json" \
+  -d '{"ticker":"AAPL","form_type":"8-K","limit":1}'
+```
+
+⏱ **~1 minute.** You should get `"status":"indexed"` and a `doc_id`. If you get an error, see [Troubleshooting](#-troubleshooting).
+
+### Step 5 — See what's indexed
+
+```bash
+curl http://localhost:8080/documents
+```
+
+### Step 6 — Ask a question
+
+```bash
+curl -X POST http://localhost:8080/retrieve \
+  -H "Content-Type: application/json" \
+  -d '{"query":"Who signed the 8-K and on what date?","ticker":"AAPL","form_type":"8-K"}'
+```
+
+→ An answer plus `"source_pages"` — the exact pages it came from. Open the PDF in
+`/data/pdfs/` (via `docker compose cp app:/data/pdfs/<file> .`) and check: the
+answer is really there.
+
+### Step 7 — See the tree (the interesting part)
+
+```bash
+DOC_ID=$(curl -s http://localhost:8080/documents | python3 -c "import json,sys; print(json.load(sys.stdin)['documents'][0]['doc_id'])")
+curl -s http://localhost:8080/documents/$DOC_ID/tree | python3 -m json.tool | head -50
+```
+
+Each node has a `title`, `start_index`/`end_index` (page range), and an LLM-written
+`summary`. That is the entire "index" — no embeddings anywhere.
+
+### Step 8 — Open the web UI
+
+Open **http://localhost:8501** — ingest, ask questions, and explore the tree
+interactively. Then continue to a 10-Q (⏱ 8–15 min) or 10-K (⏱ 15–30 min):
+
+```bash
+curl -X POST http://localhost:8080/ingest/sec \
+  -H "Content-Type: application/json" \
+  -d '{"ticker":"MSFT","form_type":"10-Q","limit":1}'
+```
+
+---
+
+## 🖥️ The Web UI (Streamlit)
+
+The UI (`ui/`) is a teaching companion around the same API:
+
+1. **Ingest** — SEC tab (ticker + form type) or PDF upload. Long ingestions show a
+   spinner; timings are displayed up front so nobody thinks it hung.
+2. **Document picker** — select any indexed document; metadata shown at a glance.
+3. **Ask a question** — rendered answer with its source-page citation.
+4. **Tree explorer** — the PageIndex tree as collapsible nodes: title, page range,
+   and the LLM summary per section. Every node can expand to show the **raw text of
+   the pages it covers** — students can verify exactly what content backs each node.
+   A raw-JSON view is included for inspection.
+
+Run it with everything else via `docker compose up`, or standalone against a
+locally running app:
+
+```bash
+cd ui
+APP_URL=http://localhost:8080 uv run streamlit run app.py
+```
+
+---
+
+## 🔌 API Reference
+
+### Base URLs
+
+| Service | URL |
+|---------|-----|
+| App | `http://localhost:8080` |
+| PageIndex (debug) | `http://localhost:8000` |
+| Streamlit UI | `http://localhost:8501` |
+
+### `GET /health`
+
+```bash
+curl http://localhost:8080/health        # → {"status":"ok"}
+```
+
+### `POST /ingest/sec`
+
+Fetch and index SEC filings by ticker.
+
+```bash
+curl -X POST http://localhost:8080/ingest/sec \
+  -H "Content-Type: application/json" \
+  -d '{"ticker":"AAPL","form_type":"10-Q","date_from":"2025-01-01","date_to":"2025-06-30","limit":2}'
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `ticker` | string | `"AAPL"` | Stock ticker symbol |
+| `form_type` | string | `"10-Q"` | `"10-K"`, `"10-Q"` or `"8-K"` |
+| `date_from` | string | `null` | Start date `YYYY-MM-DD` |
+| `date_to` | string | `null` | End date `YYYY-MM-DD` |
+| `limit` | int | `2` | Max filings (1–10) |
+
+**Response** `200 OK`
+```json
+{
+  "ingested": [
+    {
+      "doc_id": "01MAS53DA...",
+      "ticker": "MSFT",
+      "form_type": "10-Q",
+      "period_of_report": "2026-09-30",
+      "filed_at": "2026-10-28T16:07:39-04:00",
+      "accession_no": "0001193125-26-436133",
+      "status": "indexed"
+    }
+  ],
+  "errors": []
+}
+```
+
+> ⏱ **Indexing time** (LLM-bound, one node summary at a time to respect rate limits):
+> 8-K ≈ 1 min · 10-Q ≈ 8–15 min · 10-K ≈ 15–30 min. The HTTP call stays open the
+> whole time (app-side timeout is 40 min); watch `docker compose logs -f app` for progress.
+
+### `POST /ingest/pdf`
+
+Upload and index a local PDF (no SEC API key needed).
+
+```bash
+curl -X POST http://localhost:8080/ingest/pdf \
+  -F 'file=@/path/to/your-document.pdf'
+```
+
+**Response** `200 OK`
+```json
+{"doc_id":"01MAS2BE...","filename":"your-document.pdf","nodes":2,"pages":10,"status":"indexed"}
+```
+
+### `POST /retrieve`
+
+Ask a natural language question.
+
+```bash
+curl -X POST http://localhost:8080/retrieve \
+  -H "Content-Type: application/json" \
+  -d '{"query":"What was the total revenue and net income?","ticker":"AAPL","form_type":"8-K"}'
+```
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `query` | string | *(required)* | Natural language question |
+| `doc_id` | string | `null` | Query a specific document |
+| `ticker` | string | `null` | Auto-select most recent matching document |
+| `form_type` | string | `null` | Combine with `ticker` |
+
+**Response** `200 OK`
+```json
+{
+  "query": "What was the total revenue and net income?",
+  "doc_id": "01MAS53DA...",
+  "ticker": "MSFT",
+  "form_type": "10-Q",
+  "answer": "For the quarter ended September 30, 2026, Microsoft reported total revenue of $92,279 million and net income of $36,629 million.",
+  "source_pages": "4-5"
+}
+```
+
+### `GET /documents`
+
+```bash
+curl "http://localhost:8080/documents"                 # all
+curl "http://localhost:8080/documents?ticker=AAPL"     # filtered
+```
+
+**Response** `200 OK`
+```json
+{
+  "total": 1,
+  "documents": [
+    {
+      "doc_id": "01MAS53DA...",
+      "filename": "MSFT-10-Q-2026-10-28T16:07:39-04:00.pdf",
+      "ticker": "MSFT",
+      "form_type": "10-Q",
+      "period_of_report": "2026-09-30",
+      "filed_at": "2026-10-28T16:07:39-04:00",
+      "source": "sec_api",
+      "created_at": "2026-12-26T12:34:43.243105+00:00"
+    }
+  ]
+}
+```
+
+### `GET /documents/{doc_id}`
+
+Metadata for one document.
+
+### `GET /documents/{doc_id}/tree`
+
+The full PageIndex tree (titles, page ranges, per-node summaries) plus the
+extracted text of every page. This is exactly the payload the retrieval LLM reasons
+over — and what the UI's tree explorer renders.
+
+```bash
+curl http://localhost:8080/documents/01MAS53DA.../tree
+```
+
+**Response** `200 OK`
+```json
+{
+  "doc_id": "01MAS53DA...",
+  "tree": [
+    {
+      "title": "UNITED STATES SECURITIES AND EXCHANGE COMMISSION ...",
+      "node_id": "0000",
+      "start_index": 1,
+      "end_index": 5,
+      "summary": "The document is a Form 10-Q quarterly report filed by Microsoft ...",
+      "nodes": [ ... ]
+    }
+  ],
+  "pages": [{"page": 1, "content": "..."}]
+}
+```
+
+### `DELETE /documents/{doc_id}`
+
+Remove a document, its tree, and its cached PDF.
+
+```bash
+curl -X DELETE http://localhost:8080/documents/01MAS53DA...
+# → {"status":"deleted","doc_id":"01MAS53DA..."}
+```
 
 ---
 
@@ -133,48 +407,45 @@ pageindex-sec-rag/
 │
 ├── pageindex-service/              # 🤖 PageIndex microservice
 │   ├── server.py                   #    FastAPI wrapper: /index, /retrieve, /health
-│   ├── Dockerfile                  #    Container build
-│   ├── pyproject.toml              #    Python project metadata
-│   ├── requirements-srv.txt        #    Python dependencies
-│   ├── LICENSE
-│   └── pageindex/                  #    Core PageIndex library
-│       ├── page_index.py           #    Tree builder algorithm
-│       ├── page_index_md.py        #    Markdown/text variant
-│       ├── retrieve.py             #    Retrieval logic
-│       ├── client.py               #    API client
-│       ├── config.yaml             #    LLM model config (gpt-5.4-nano)
-│       └── utils.py                #    LLM calls + rate limit handling
+│   ├── Dockerfile
+│   ├── pyproject.toml
+│   ├── requirements-srv.txt
+│   └── pageindex/                  #    Core PageIndex library (from VectifyAI/PageIndex)
+│       ├── page_index.py           #    Tree builder (uses PyMuPDF for text extraction)
+│       ├── retrieve.py
+│       ├── utils.py                #    LLM calls + rate-limit-safe retries
+│       └── config.yaml             #    LLM model config (gpt-5.4-nano)
 │
-├── app/                            # 🚀 Main application
-│   ├── Dockerfile                  #    Container build
-│   ├── pyproject.toml              #    Python project metadata
-│   ├── requirements.txt            #    Python dependencies
+├── app/                            # 🚀 Main application (FastAPI, port 8080)
+│   ├── Dockerfile
+│   ├── pyproject.toml
+│   ├── requirements.txt
 │   └── src/
-│       ├── main.py                 #    FastAPI entrypoint (port 8080)
-│       ├── config.py               #    pydantic-settings + loguru config
+│       ├── main.py
+│       ├── config.py               #    pydantic-settings + loguru
 │       ├── routers/
 │       │   ├── ingest.py           #    POST /ingest/sec, POST /ingest/pdf
-│       │   └── retrieve.py         #    POST /retrieve, GET /documents, etc.
+│       │   └── retrieve.py         #    POST /retrieve, GET /documents, /tree, DELETE
 │       ├── services/
 │       │   ├── pageindex_client.py #    httpx client for PageIndex Service
 │       │   ├── sec_ingestion.py    #    sec-api SDK wrapper
-│       │   └── registry.py         #    Document metadata store
-│       └── models/
-│           ├── ingest.py           #    Pydantic schemas (ingestion)
-│           └── retrieve.py         #    Pydantic schemas (retrieval)
+│       │   └── registry.py         #    JSON document registry
+│       └── models/                 #    Pydantic schemas
+│
+├── ui/                             # 🖥️ Streamlit teaching UI (port 8501)
+│   ├── app.py                      #    Ingest, query, tree explorer
+│   ├── Dockerfile
+│   └── requirements.txt
 │
 ├── data/                           # 💾 Shared Docker volume (gitignored)
-│   ├── trees/                      #    PageIndex JSON trees
-│   ├── pdfs/                       #    Cached filing PDFs
-│   └── registry/                   #    Document metadata
+│   ├── trees/  ·  pdfs/  ·  registry/
 │
-├── docker-compose.yml              # 🐳 Orchestration
-├── .env.example                    # 🔑 Environment template
-├── .env                            # 🔑 Your keys (gitignored)
+├── docker-compose.yml              # 🐳 Three services, one command
+├── .env.example
 ├── .gitignore
 ├── README.md                       # 📖 You are here
 ├── project.md                      # 📐 Architecture blueprint
-├── step-by-step.md                 # 🧪 Step-by-step testing guide
+├── step-by-step.md                 # 🧪 Extended testing guide (10-Q/10-K question banks)
 └── self-host-pageindex.md          # 📘 PageIndex self-hosting guide
 ```
 
@@ -193,13 +464,11 @@ pageindex-sec-rag/
 
 ## 🔑 Environment Variables
 
-Create a `.env` file from the template:
+Create `.env` from the template and fill in your keys:
 
 ```bash
 cp .env.example .env
 ```
-
-Then fill in your keys:
 
 ```dotenv
 # 🔮 LLM — PageIndex uses this for tree building and retrieval
@@ -207,334 +476,93 @@ Then fill in your keys:
 OPENAI_API_KEY=sk-your-key-here
 
 # 📊 SEC API — for fetching filings from EDGAR
-# Get a free key at https://sec-api.io
 SEC_API_KEY=your-sec-api-key-here
-
-# 📡 PageIndex Service URL (set automatically by Docker Compose)
-# PAGEINDEX_URL=http://pageindex:8000
 ```
 
 | Variable | Required | Purpose |
 |----------|:--------:|---------|
 | `OPENAI_API_KEY` | ✅ Yes | LLM API key for reasoning |
-| `SEC_API_KEY` | ✅ Yes | SEC EDGAR data access |
-| `PAGEINDEX_URL` | ❌ Auto | Internal service URL |
+| `SEC_API_KEY` | ✅ Yes | SEC EDGAR data access (not needed for `/ingest/pdf`) |
+| `PAGEINDEX_URL` | ❌ Auto | Internal service URL, set by Docker Compose |
+| `APP_URL` | ❌ Auto | App URL for the UI, set by Docker Compose |
+
+To use Anthropic instead of OpenAI, set `ANTHROPIC_API_KEY` in `.env` and change
+`model:` in `pageindex-service/pageindex/config.yaml` (e.g. `anthropic/claude-sonnet-4-6`).
 
 ---
 
-## 🚀 Quick Start
-
-### 1. Clone and setup
-
-```bash
-git clone https://github.com/sourangshupal/pageindex-sec-rag.git
-cd pageindex-sec-rag
-cp .env.example .env
-# Edit .env with your API keys
-```
-
-### 2. Build and start
-
-```bash
-docker compose up --build
-```
-
-Wait for both services to show **healthy** status. You'll see:
-
-```
-✔ Container pageindex-finance-pageindex-1  Healthy
-✔ Container pageindex-finance-app-1        Started
-```
-
-### 3. Verify
-
-```bash
-curl http://localhost:8080/health
-# → {"status":"ok"}
-```
-
----
-
-## 🔌 API Reference
-
-### Base URLs
-
-| Service | URL |
-|---------|-----|
-| App | `http://localhost:8080` |
-| PageIndex (debug) | `http://localhost:8000` |
-
----
-
-### `GET /health`
-
-Health check for both services.
-
-```bash
-curl http://localhost:8080/health
-```
-
-**Response** `200 OK`
-```json
-{ "status": "ok" }
-```
-
----
-
-### `POST /ingest/sec`
-
-Fetch and index SEC filings by ticker symbol.
-
-```bash
-curl -X POST http://localhost:8080/ingest/sec \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ticker": "AAPL",
-    "form_type": "10-Q",
-    "date_from": "2025-01-01",
-    "date_to": "2025-06-30",
-    "limit": 2
-  }'
-```
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `ticker` | string | `"AAPL"` | Stock ticker symbol |
-| `form_type` | string | `"10-Q"` | `"10-K"` or `"10-Q"` |
-| `date_from` | string | `null` | Start date `YYYY-MM-DD` |
-| `date_to` | string | `null` | End date `YYYY-MM-DD` |
-| `limit` | int | `2` | Max filings (1-10) |
-
-**Response** `200 OK`
-```json
-{
-  "ingested": [
-    {
-      "doc_id": "01JVC4KXYZ...",
-      "ticker": "AAPL",
-      "form_type": "10-Q",
-      "period_of_report": "2025-03-29",
-      "filed_at": "2025-05-01",
-      "accession_no": "0000320193-25-000050",
-      "status": "indexed"
-    }
-  ],
-  "errors": []
-}
-```
-
-> ⏱️ **Note**: Indexing a 10-Q (~50 pages) takes 2-4 minutes. 10-K filings (~100+ pages) take 5-10 minutes. Summary generation is sequential to stay within OpenAI TPM rate limits.
-
----
-
-### `POST /ingest/pdf`
-
-Upload and index a local PDF file directly (no SEC API key needed).
-
-```bash
-curl -X POST http://localhost:8080/ingest/pdf \
-  -F 'file=@/path/to/your-document.pdf'
-```
-
-**Response** `200 OK`
-```json
-{
-  "doc_id": "01JVC4KXYZ...",
-  "filename": "your-document.pdf",
-  "nodes": 12,
-  "pages": 30,
-  "status": "indexed"
-}
-```
-
-> ⏱️ **Note**: Indexing time depends on page count and number of sections. Same rate limit rules apply as `/ingest/sec`.
-
----
-
-### `POST /retrieve`
-
-Ask a natural language question about indexed documents.
-
-```bash
-curl -X POST http://localhost:8080/retrieve \
-  -H "Content-Type: application/json" \
-  -d '{
-    "query": "What was the total net sales for the quarter?",
-    "ticker": "AAPL",
-    "form_type": "10-Q"
-  }'
-```
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `query` | string | *(required)* | Natural language question |
-| `doc_id` | string | `null` | Query specific document |
-| `ticker` | string | `null` | Auto-select by ticker |
-| `form_type` | string | `null` | Auto-select by form type |
-
-> 💡 If no `doc_id` is given, the system picks the most recent matching document by `ticker` and/or `form_type`. If none specified, it uses the most recently indexed document.
-
-**Response** `200 OK`
-```json
-{
-  "query": "What was the total net sales for the quarter?",
-  "doc_id": "01JVC4KXYZ...",
-  "ticker": "AAPL",
-  "form_type": "10-Q",
-  "answer": "Based on the document, total net sales for the quarter ended March 29, 2025 were $95.3 billion, compared to $90.8 billion in the same quarter last year.",
-  "source_pages": "5-7"
-}
-```
-
----
-
-### `GET /documents`
-
-List all indexed documents, with optional filters.
-
-```bash
-curl http://localhost:8080/documents
-curl "http://localhost:8080/documents?ticker=AAPL&form_type=10-Q"
-```
-
-**Response** `200 OK`
-```json
-{
-  "total": 2,
-  "documents": [
-    {
-      "doc_id": "01JVC4KXYZ...",
-      "filename": "AAPL-10-Q-2025-05-01.pdf",
-      "ticker": "AAPL",
-      "form_type": "10-Q",
-      "period_of_report": "2025-03-29",
-      "filed_at": "2025-05-01",
-      "source": "sec_api",
-      "created_at": "2026-05-14T08:30:00Z"
-    }
-  ]
-}
-```
-
----
-
-### `GET /documents/{doc_id}`
-
-Get metadata for a specific document.
-
-```bash
-curl http://localhost:8080/documents/01JVC4KXYZ...
-```
-
----
-
-### `DELETE /documents/{doc_id}`
-
-Remove a document and its index.
-
-```bash
-curl -X DELETE http://localhost:8080/documents/01JVC4KXYZ...
-```
-
-**Response** `200 OK`
-```json
-{ "status": "deleted", "doc_id": "01JVC4KXYZ..." }
-```
-
----
-
-## 📖 Usage Examples
+## 📖 Usage Examples (cURL)
 
 ### Complete workflow
 
 ```bash
-# 1️⃣  Ingest Apple's Q1 and Q2 2025 10-Q filings
+# 1️⃣  Ingest Apple's latest 8-K (fast — good first document)
 curl -X POST http://localhost:8080/ingest/sec \
   -H "Content-Type: application/json" \
-  -d '{"ticker":"AAPL","form_type":"10-Q","limit":2}'
+  -d '{"ticker":"AAPL","form_type":"8-K","limit":1}'
 
-# 2️⃣  Check what we have
+# 2️⃣  Ingest Microsoft's latest 10-Q (slow — 8–15 min, run in background)
+curl -X POST http://localhost:8080/ingest/sec \
+  -H "Content-Type: application/json" \
+  -d '{"ticker":"MSFT","form_type":"10-Q","limit":1}'
+
+# 3️⃣  Check what's indexed
 curl http://localhost:8080/documents
 
-# 3️⃣  Ask about revenue
+# 4️⃣  Ask about revenue
 curl -X POST http://localhost:8080/retrieve \
   -H "Content-Type: application/json" \
-  -d '{"query":"What was the total revenue and net income?","ticker":"AAPL"}'
+  -d '{"query":"What was the total revenue and net income?","ticker":"MSFT","form_type":"10-Q"}'
 
-# 4️⃣  Ask about risk factors
+# 5️⃣  Ask about risk factors
 curl -X POST http://localhost:8080/retrieve \
   -H "Content-Type: application/json" \
-  -d '{"query":"What are the key risk factors mentioned?","ticker":"AAPL"}'
+  -d '{"query":"What are the key risk factors mentioned?","ticker":"MSFT"}'
 
-# 5️⃣  Ask about a specific quarter
-curl -X POST http://localhost:8080/retrieve \
-  -H "Content-Type: application/json" \
-  -d '{"query":"What was the operating income for the Products segment?","ticker":"AAPL","form_type":"10-Q"}'
+# 6️⃣  Pull the tree and pretty-print the first two levels
+DOC_ID=$(curl -s http://localhost:8080/documents | python3 -c "import json,sys; print(json.load(sys.stdin)['documents'][0]['doc_id'])")
+curl -s http://localhost:8080/documents/$DOC_ID/tree | python3 -m json.tool | head -80
 ```
 
-### Ingest a 10-K annual report
+### Upload your own PDF (no SEC key needed)
 
 ```bash
-curl -X POST http://localhost:8080/ingest/sec \
-  -H "Content-Type: application/json" \
-  -d '{
-    "ticker": "MSFT",
-    "form_type": "10-K",
-    "date_from": "2024-01-01",
-    "date_to": "2024-12-31",
-    "limit": 1
-  }'
+curl -X POST http://localhost:8080/ingest/pdf \
+  -F 'file=@/path/to/annual-report.pdf'
 ```
 
 ### Clean up
 
 ```bash
-# Remove a specific document
-curl -X DELETE http://localhost:8080/documents/01JVC4KXYZ...
-
-# Reset everything
-docker compose down -v
+curl -X DELETE http://localhost:8080/documents/01MAS53DA...   # one document
+docker compose down                  # stop containers, keep data
+docker compose down -v               # stop + delete all indexed data
 ```
 
 ---
 
 ## 📝 Logging
 
-The application uses **Loguru** for structured, colorful logging. Every request, API call, and error is tracked.
-
-### View logs in real-time
+Structured, colorful logs via **Loguru** on every request.
 
 ```bash
-# All services
-docker compose logs -f
-
-# Just the app
-docker compose logs -f app
-
-# Just PageIndex
-docker compose logs -f pageindex
-
-# Last 100 lines
-docker compose logs --tail 100 app
+docker compose logs -f              # all services
+docker compose logs -f app          # app only
+docker compose logs -f pageindex    # PageIndex only
+docker compose logs --tail 100 app  # last 100 lines
 ```
 
-### Log format
+Log format:
 
 ```
-2026-05-14 03:26:03.724 | WARNING  | src.routers.retrieve:retrieve:47 | Retrieve called but no documents indexed
-2026-05-14 03:26:03.706 | INFO     | src.main:log_requests:20 | Completed GET /documents → 200
-2026-05-14 03:25:39.811 | INFO     | src.config:<module>:41 | Loading application configuration
+2026-12-26 12:25:56.703 | INFO  | server:index_pdf:79 | Tree built: 1 top-level nodes
+2026-12-26 12:26:03.706 | INFO  | src.main:log_requests:20 | Completed GET /documents → 200
 ```
 
-### Log destinations
-
-| Location | Level | Purpose |
-|----------|-------|---------|
-| `stderr` (docker logs) | INFO | Real-time monitoring |
-| `/tmp/pageindex/service.log` | DEBUG | PageIndex detailed logs |
-| `/data/app.log` | DEBUG | App detailed logs |
-
-> 💡 Log files rotate at 10 MB and are kept for 3-5 days.
+During ingestion, watch for: `Searching SEC EDGAR` → `Downloaded filing` →
+`HTML to PDF conversion successful` → `Tree built: N top-level nodes` →
+`Document registered`. During retrieval: `LLM selected pages: 4-5` →
+`Retrieval complete`.
 
 ---
 
@@ -542,55 +570,67 @@ docker compose logs --tail 100 app
 
 ```bash
 # ── Build ──────────────────────────────────────────────
-
-docker compose build              # Build both images
-docker compose build pageindex    # Build PageIndex only
-docker compose build app          # Build app only
+docker compose build              # build all three images
+docker compose build app          # rebuild one service
 
 # ── Start / Stop ───────────────────────────────────────
+docker compose up -d              # start everything (detached)
+docker compose up --build         # rebuild and start
+docker compose down               # stop, keep data
+docker compose down -v            # stop + delete all data
 
-docker compose up                 # Start (attached, see logs)
-docker compose up -d              # Start (detached)
-docker compose up --build         # Rebuild and start
-docker compose down               # Stop containers, keep data
-docker compose down -v            # Stop + delete all data
-
-# ── Logs ───────────────────────────────────────────────
-
-docker compose logs -f            # Tail all logs
-docker compose logs -f app        # Tail app logs
-docker compose logs --tail 50 app # Last 50 lines
+# ── Logs / Status ──────────────────────────────────────
+docker compose logs -f            # tail all logs
+docker compose ps                 # service status
 
 # ── Health ─────────────────────────────────────────────
+curl http://localhost:8080/health
+curl http://localhost:8000/health
+curl http://localhost:8501/_stcore/health
 
-curl http://localhost:8080/health # App health
-curl http://localhost:8000/health # PageIndex health
-
-# ── Services ───────────────────────────────────────────
-
-docker compose ps                 # List running containers
-docker compose restart app        # Restart app service
-docker compose exec app /bin/bash # Shell into app container
+# ── Shell access ───────────────────────────────────────
+docker compose exec app /bin/bash
+docker compose exec pageindex /bin/bash
 ```
+
+---
+
+## 🩺 Troubleshooting
+
+| Symptom | Cause / Fix |
+|---------|-------------|
+| `"Incorrect API key provided"` in pageindex logs | `OPENAI_API_KEY` in `.env` is invalid or expired — replace it, then `docker compose up -d --force-recreate` |
+| `SEC_API_KEY not configured` | `.env` missing or key not filled in |
+| `/ingest/sec` returns `"Failed to process filing"` after ~15–40 min | Usually an OpenAI rate limit or transient failure — retry; check `docker compose logs pageindex` |
+| `No matching documents found` on retrieve | Nothing ingested yet, or wrong ticker filter |
+| Ingestion seems stuck | It's not — 10-Q/10-K indexing is LLM-bound. Check progress: `docker compose logs -f pageindex` and look for `Tree built` |
+| UI shows "Cannot reach the app service" | App container not healthy: `docker compose ps` and `docker compose logs app` |
+| Port already in use | `lsof -i :8080` (or `:8000`/`:8501`) and stop the conflicting process |
+| "Cannot connect to Docker daemon" | Start Docker Desktop (`open -a Docker` on macOS) |
+| Full reset | `docker compose down -v && docker compose up --build -d` |
 
 ---
 
 ## 🧰 Tech Stack
 
+Versions pinned as of December 2026.
+
 | Layer | Technology | Purpose |
 |-------|-----------|---------|
-| **Framework** | FastAPI 0.136 | HTTP API (both services) |
-| **Server** | Uvicorn 0.46 | ASGI server |
-| **RAG Engine** | PageIndex (OSS) | Tree-based document indexing & retrieval |
-| **LLM Proxy** | LiteLLM 1.83 | Multi-provider LLM calls |
-| **SEC Data** | sec-api 1.0 | EDGAR search + filing download |
-| **PDF Gen** | WeasyPrint 68 | HTML → PDF conversion |
-| **Container** | Docker + Compose | Multi-service orchestration |
+| **Framework** | FastAPI 0.168 | HTTP API (app + PageIndex service) |
+| **Server** | Uvicorn 0.58 | ASGI server |
+| **RAG Engine** | PageIndex (OSS) | Tree-based indexing & retrieval |
+| **LLM Proxy** | LiteLLM 1.115 | Multi-provider LLM calls |
+| **SEC Data** | sec-api 1.0.36 | EDGAR search + filing download |
+| **PDF Gen** | WeasyPrint 70 | HTML → PDF for SEC HTML filings |
+| **PDF Text** | PyMuPDF 2.3 | PDF text extraction (clean output on converted filings) |
+| **UI** | Streamlit 1.69 | Teaching interface + tree explorer |
+| **Container** | Docker + Compose | Three-service orchestration |
 | **Lang** | Python 3.12 | Core language |
-| **Config** | pydantic-settings | `.env` configuration |
-| **HTTP** | httpx | Async service-to-service calls |
-| **Logging** | Loguru 0.7 | Structured application logging |
-| **IDs** | python-ulid | Collision-safe document IDs |
+| **Config** | pydantic-settings 2.16 | `.env` configuration |
+| **HTTP** | httpx 0.29 | Async service-to-service calls |
+| **Logging** | Loguru 0.8 | Structured logging |
+| **IDs** | python-ulid 4.2 | Collision-safe document IDs |
 
 ---
 
@@ -598,73 +638,69 @@ docker compose exec app /bin/bash # Shell into app container
 
 <details>
 <summary><strong>How long does ingestion take?</strong></summary>
-A 10-Q (~50 pages) takes 2-4 minutes. A 10-K (~100+ pages) takes 5-10 minutes. Summary generation is fully sequential (one node at a time) to stay within OpenAI TPM rate limits — this is intentional, not a bug.
+LLM-bound: 8-K ≈ 1 min, 10-Q ≈ 8–15 min, 10-K ≈ 15–30 min. Node summaries are
+generated fully sequentially (one at a time, with a pause between calls) to stay
+within OpenAI rate limits — this is intentional, not a bug. The HTTP request
+stays open for up to 40 minutes; use the UI spinner or <code>docker compose logs -f</code>
+to watch progress.
 </details>
 
 <details>
 <summary><strong>What if a filing is HTML instead of PDF?</strong></summary>
-The app detects HTML content and automatically converts it to PDF using WeasyPrint before sending to PageIndex. Both `text/html` and older SEC HTML formats are handled.
+Most SEC filings are HTML. The app detects it and converts to PDF with WeasyPrint
+before indexing — text is extracted with PyMuPDF, which handles converted filings
+cleanly.
 </details>
 
 <details>
 <summary><strong>Can I use Anthropic Claude instead of OpenAI?</strong></summary>
-Yes. PageIndex uses LiteLLM under the hood. Set `ANTHROPIC_API_KEY` in your `.env` and the system auto-detects the provider. See `pageindex-service/pageindex/config.yaml` to change the model.
+Yes. PageIndex uses LiteLLM. Set <code>ANTHROPIC_API_KEY</code> in your <code>.env</code> and change
+<code>model:</code> in <code>pageindex-service/pageindex/config.yaml</code>.
 </details>
 
 <details>
 <summary><strong>How is this different from traditional RAG?</strong></summary>
-Traditional RAG chunks documents and uses vector similarity. PageIndex builds a hierarchical tree (like a table of contents) and uses LLM reasoning to decide which sections to read — more accurate for structured documents, fully explainable, and no embeddings needed.
+Traditional RAG chunks documents and uses vector similarity. PageIndex builds a
+hierarchical tree (like a table of contents, with summaries) and the LLM decides
+which sections to read — more accurate for structured documents, fully explainable,
+and you can inspect the whole index with <code>GET /documents/{id}/tree</code> or in the UI.
 </details>
 
 <details>
 <summary><strong>Where is the data stored?</strong></summary>
-Everything lives on the local filesystem via a Docker volume. Trees are at `/data/trees/`, PDFs at `/data/pdfs/`, and metadata at `/data/registry/registry.json`. No database required.
-</details>
-
-<details>
-<summary><strong>How do I reset everything?</strong></summary>
-```bash
-docker compose down -v   # Stops containers + deletes the data volume
-docker compose up --build # Fresh start
-```
+On a local Docker volume: <code>/data/trees/</code>, <code>/data/pdfs/</code>, <code>/data/registry/registry.json</code>.
+No database required.
 </details>
 
 <details>
 <summary><strong>Can I query across multiple documents at once?</strong></summary>
-Currently, each query targets one document. To compare across quarters, query each separately and compare results. Multi-document retrieval is on the roadmap.
+Each query targets one document (pick by <code>doc_id</code>, or let ticker/form_type
+auto-select the most recent). Compare across quarters by querying each in turn.
 </details>
 
 <details>
-<summary><strong>What form types work best?</strong></summary>
-Use <code>8-K</code> for the smallest filings (2-5 pages, fastest to index — good for testing). Use <code>10-Q</code> for quarterly reports (~50-80 pages). Use <code>10-K</code> for annual reports (100+ pages, slowest).
-</details>
-
-<details>
-<summary><strong>Can I upload my own PDFs without using the SEC API?</strong></summary>
-Yes. Use <code>POST /ingest/pdf</code> at <code>http://localhost:8080/docs</code> to upload any PDF directly. No SEC API key needed for manual uploads.
+<summary><strong>Which form type should I start with?</strong></summary>
+<code>8-K</code> — smallest (2–5 pages), indexes in about a minute. Then <code>10-Q</code> (~50–100 pages),
+then <code>10-K</code> (100+ pages).
 </details>
 
 ---
 
 ## 🤝 Contributing
 
-This project is designed as a teaching tool for beginners and intermediate developers learning about RAG systems.
+This project is designed as a teaching tool for beginners and intermediate
+developers learning about RAG systems.
 
-### Ways to contribute
+- 🐛 Report bugs via GitHub Issues
+- 💡 Suggest features — what filing types or companies would be useful?
+- 📝 Improve docs — typos, clarifications, examples
+- 🔧 Submit PRs — keep it simple and well-tested
 
-- 🐛 **Report bugs** via GitHub Issues
-- 💡 **Suggest features** — what SEC filing types or companies would be useful?
-- 📝 **Improve docs** — typos, clarifications, examples
-- 🔧 **Submit PRs** — keep it simple and well-tested
-
-### Before submitting
-
-1. Ensure `docker compose build` succeeds
-2. Test with `docker compose up` and a quick curl to `/health`
-3. Follow the existing code style (type annotations, 100-char lines)
+Before submitting: `docker compose build` succeeds, `docker compose up -d` starts
+all three services healthy, and `curl localhost:8080/health` returns `{"status":"ok"}`.
 
 ---
 
 <p align="center">
-  <sub>Built with ❤️ using Python, FastAPI, Docker & PageIndex</sub>
+  <sub>Built with ❤️ using Python, FastAPI, Streamlit, Docker & PageIndex</sub>
 </p>
