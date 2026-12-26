@@ -5,10 +5,10 @@ import sys
 import tempfile
 from contextlib import asynccontextmanager
 
+import pymupdf
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from loguru import logger
-from PyPDF2 import PdfReader
 
 from pageindex.page_index import page_index_main
 from pageindex.retrieve import get_document_structure, get_page_content
@@ -78,11 +78,11 @@ async def index_pdf(file: UploadFile = File(...)):
         tree = result["structure"]
         logger.info(f"Tree built: {len(tree)} top-level nodes")
 
-        reader = PdfReader(tmp_path)
+        pdf_doc = pymupdf.open(tmp_path)
         pages = []
-        for i, page in enumerate(reader.pages, start=1):
-            text = page.extract_text() or ""
-            pages.append({"page": i, "content": text})
+        for i, page in enumerate(pdf_doc, start=1):
+            pages.append({"page": i, "content": page.get_text()})
+        pdf_doc.close()
         logger.info(f"Extracted text from {len(pages)} pages")
 
         return JSONResponse(content={"tree": tree, "pages": pages})

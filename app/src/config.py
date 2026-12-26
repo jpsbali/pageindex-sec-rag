@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=False)
 
     pageindex_url: str = "http://pageindex:8000"
-    pageindex_timeout: int = 900
+    pageindex_timeout: int = 2400
 
     sec_api_key: str = ""
     openai_api_key: str = ""

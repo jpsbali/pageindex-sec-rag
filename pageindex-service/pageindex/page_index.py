@@ -416,9 +416,9 @@ def calculate_page_offset(pairs):
 def add_page_offset_to_toc_json(data, offset):
     for i in range(len(data)):
         if data[i].get('page') is not None and isinstance(data[i]['page'], int):
-            data[i]['physical_index'] = data[i]['page'] + offset
+            data[i]['physical_index'] = data[i]['page'] + (offset or 0)
             del data[i]['page']
-    
+
     return data
 
 
@@ -1074,7 +1074,7 @@ def page_index_main(doc, opt=None):
         raise ValueError("Unsupported input type. Expected a PDF file path or BytesIO object.")
 
     print('Parsing PDF...')
-    page_list = get_page_tokens(doc, model=opt.model)
+    page_list = get_page_tokens(doc, model=opt.model, pdf_parser="PyMuPDF")
 
     logger.info({'total_page_number': len(page_list)})
     logger.info({'total_token': sum([page[1] for page in page_list])})
